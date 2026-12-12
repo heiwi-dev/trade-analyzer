@@ -1,0 +1,9 @@
+{
+  "name": "trade-analyzer",
+  "version": "1.0.0",
+  "description": "Анализатор графиков: LONG / SHORT / NO TRADE (технический анализ, не финансовый совет)",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}

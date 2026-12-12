@@ -1,0 +1,10 @@
+# Local samples and working notes
+test.csv
+*.before.js
+*.before.css
+changes.diff
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/

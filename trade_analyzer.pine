@@ -1,0 +1,103 @@
+//@version=6
+indicator("Trade Analyzer — LONG / SHORT", overlay = true, max_labels_count = 200)
+
+// TradingView port of the website's core checklist. Pivot clustering, supply/demand
+// candle zones, and the site's exact stop/target obstacle scan are not available here;
+// this indicator uses confirmed pivots and EMA zones as a transparent approximation.
+
+int fastLen = input.int(21, "EMA fast", minval = 1)
+int slowLen = input.int(50, "EMA slow", minval = 2)
+int atrLen = input.int(14, "ATR", minval = 1)
+int adxLen = input.int(14, "ADX", minval = 2)
+int erLen = input.int(20, "ER", minval = 2)
+int pivotLen = input.int(3, "Swing length", minval = 1, maxval = 20)
+int lookback = input.int(200, "Structure lookback", minval = 50, maxval = 2000)
+int htfLen = input.int(4, "Higher timeframe multiplier", minval = 2, maxval = 24)
+float adxMin = input.float(20, "Minimum ADX", minval = 0)
+float erMin = input.float(0.25, "Minimum ER", minval = 0, maxval = 1)
+float minRR = input.float(2, "Minimum R:R", minval = 0.5)
+float minScore = input.float(65, "Minimum score", minval = 0, maxval = 100)
+float proximityAtr = input.float(1, "Max distance to EMA zone (ATR)", minval = 0)
+float maxStopAtr = input.float(3, "Maximum stop (ATR)", minval = 0.1)
+
+if barstate.isfirst and slowLen <= fastLen
+    runtime.error("EMA slow must be greater than EMA fast")
+
+float emaFast = ta.ema(close, fastLen)
+float emaSlow = ta.ema(close, slowLen)
+float atrNow = ta.atr(atrLen)
+[diPlus, diMinus, adxNow] = ta.dmi(adxLen, adxLen)
+float path = math.sum(math.abs(ta.change(close)), erLen)
+float er = path > 0 ? math.abs(close - close[erLen]) / path : 0
+int crosses = ta.sum(ta.cross(emaFast, emaSlow) ? 1 : 0, 30)
+bool flat = (er < erMin and adxNow < adxMin) or crosses >= 3
+
+float ph = ta.pivothigh(high, pivotLen, pivotLen)
+float pl = ta.pivotlow(low, pivotLen, pivotLen)
+var float lastHigh = na
+var float prevHigh = na
+var int lastHighBar = na
+var float lastLow = na
+var float prevLow = na
+var int lastLowBar = na
+if not na(ph)
+    prevHigh := lastHigh
+    lastHigh := ph
+    lastHighBar := bar_index - pivotLen
+if not na(pl)
+    prevLow := lastLow
+    lastLow := pl
+    lastLowBar := bar_index - pivotLen
+
+bool enoughStructure = not na(prevHigh) and not na(prevLow) and bar_index - lastHighBar <= lookback and bar_index - lastLowBar <= lookback
+bool structureUp = enoughStructure and lastHigh > prevHigh and lastLow > prevLow and close >= lastLow
+bool structureDown = enoughStructure and lastHigh <= prevHigh and lastLow <= prevLow and close <= lastHigh
+
+string htf = timeframe.isintraday ? str.tostring(timeframe.multiplier * htfLen) : timeframe.isdaily ? str.tostring(htfLen) + "D" : timeframe.isweekly ? str.tostring(htfLen) + "W" : "240"
+[htfFast, htfSlow, htfClose] = request.security(syminfo.tickerid, htf, [ta.ema(close, 8)[1], ta.ema(close, 21)[1], close[1]], lookahead = barmerge.lookahead_on)
+bool htfUp = htfFast > htfSlow and htfClose > htfSlow
+bool htfDown = htfFast < htfSlow and htfClose < htfSlow
+
+float candleBody = math.abs(close - open)
+float candleRange = math.max(high - low, syminfo.mintick)
+float lowerWick = math.min(open, close) - low
+float upperWick = high - math.max(open, close)
+bool longConfirm = close > open and candleBody >= 0.3 * atrNow and (close > high[1] or lowerWick >= math.max(1.5 * candleBody, 0.4 * candleRange))
+bool shortConfirm = close < open and candleBody >= 0.3 * atrNow and (close < low[1] or upperWick >= math.max(1.5 * candleBody, 0.4 * candleRange))
+float volAvg = ta.sma(volume, 20)
+bool volumeOk = volAvg > 0 and (volume >= 0.9 * volAvg or ta.sma(volume, 3) >= volAvg)
+bool emaLong = emaFast > emaSlow and emaSlow > emaSlow[10]
+bool emaShort = emaFast < emaSlow and emaSlow < emaSlow[10]
+float emaDistanceLong = close > emaFast ? close - emaFast : 0
+float emaDistanceShort = close < emaFast ? emaFast - close : 0
+bool locLong = emaDistanceLong <= proximityAtr * atrNow
+bool locShort = emaDistanceShort <= proximityAtr * atrNow
+float stopLong = math.min(ta.lowest(low, 3), emaFast - 0.25 * atrNow)
+float stopShort = math.max(ta.highest(high, 3), emaFast + 0.25 * atrNow)
+float riskLong = close - stopLong
+float riskShort = stopShort - close
+float priorResistance = ta.highest(high, lookback)[1]
+float priorSupport = ta.lowest(low, lookback)[1]
+float rrLong = riskLong > 0 ? (priorResistance - close) / riskLong : 0
+float rrShort = riskShort > 0 ? (close - priorSupport) / riskShort : 0
+bool rrLongOk = riskLong > 0 and riskLong <= maxStopAtr * atrNow and rrLong >= minRR
+bool rrShortOk = riskShort > 0 and riskShort <= maxStopAtr * atrNow and rrShort >= minRR
+
+int longScore = (not flat ? 10 : 0) + (structureUp ? 20 : 0) + (htfUp ? 10 : htfDown ? 0 : 5) + (emaLong ? 10 : emaFast > emaSlow ? 5 : 0) + (locLong ? 20 : 0) + (longConfirm ? 15 : close > open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrLongOk ? 15 : 0)
+int shortScore = (not flat ? 10 : 0) + (structureDown ? 20 : 0) + (htfDown ? 10 : htfUp ? 0 : 5) + (emaShort ? 10 : emaFast < emaSlow ? 5 : 0) + (locShort ? 20 : 0) + (shortConfirm ? 15 : close < open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrShortOk ? 15 : 0)
+bool longSetup = barstate.isconfirmed and not flat and structureUp and locLong and rrLongOk and longScore >= minScore
+bool shortSetup = barstate.isconfirmed and not flat and structureDown and locShort and rrShortOk and shortScore >= minScore
+bool longSignal = longSetup and not longSetup[1]
+bool shortSignal = shortSetup and not shortSetup[1]
+
+plot(emaFast, "EMA fast", color = color.silver)
+plot(emaSlow, "EMA slow", color = color.gray)
+plotshape(longSignal, "LONG", shape.labelup, location.belowbar, color = color.green, text = "LONG", textcolor = color.white)
+plotshape(shortSignal, "SHORT", shape.labeldown, location.abovebar, color = color.red, text = "SHORT", textcolor = color.white)
+plot(longSignal ? stopLong : na, "LONG stop", color = color.new(color.red, 15), style = plot.style_linebr)
+plot(longSignal ? close + riskLong * minRR : na, "LONG target estimate", color = color.new(color.green, 15), style = plot.style_linebr)
+plot(shortSignal ? stopShort : na, "SHORT stop", color = color.new(color.red, 15), style = plot.style_linebr)
+plot(shortSignal ? close - riskShort * minRR : na, "SHORT target estimate", color = color.new(color.green, 15), style = plot.style_linebr)
+alertcondition(longSignal, "Trade Analyzer LONG", "LONG {{ticker}} {{interval}} close={{close}}")
+alertcondition(shortSignal, "Trade Analyzer SHORT", "SHORT {{ticker}} {{interval}} close={{close}}")
+alertcondition(longSignal or shortSignal, "Trade Analyzer any signal", "Trade Analyzer signal {{ticker}} {{interval}} close={{close}}")
