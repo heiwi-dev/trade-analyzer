@@ -19,6 +19,9 @@ export const POPULAR_SYMBOLS = [
 export class SymbolError extends Error {}
 
 const QUOTES = ['USDT', 'USDC', 'FDUSD', 'BUSD', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY'];
+// Эти имена сами являются активами, а не парой с суффиксом валюты котировки.
+// Без разделителя (например, REN/BTC) разрешить такую неоднозначность нельзя.
+const ASSETS_WITH_QUOTE_SUFFIX = new Set(['STETH', 'RENBTC']);
 // Валюты и металлы: пары из них — это форекс/металлы, на Binance spot их нет
 const FX_CODES = new Set(['EUR', 'USD', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'CNH', 'CNY', 'SEK', 'NOK', 'MXN', 'PLN', 'TRY', 'RUB', 'UAH', 'KZT', 'INR', 'BRL', 'ZAR', 'SGD', 'HKD', 'XAU', 'XAG', 'XPT', 'XPD']);
 const BINANCE_ANALOGUES = { EURUSD: 'EURUSDT', XAUUSD: 'PAXGUSDT' };
@@ -26,7 +29,8 @@ const BINANCE_ANALOGUES = { EURUSD: 'EURUSDT', XAUUSD: 'PAXGUSDT' };
 // Приводит ввод к формату Binance: «eth», «ETH/USDT», «binance:sol-usdt» → ETHUSDT / SOLUSDT.
 // Возвращает {symbol} или {error, unsupported?, alt?}.
 export function normalizeSymbol(raw) {
-  const s = String(raw ?? '').split(':').pop().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const input = String(raw ?? '').split(':').pop();
+  const s = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!s) return { error: 'Введите тикер, например BTCUSDT, ETH или SOL/USDT.' };
   if (s.length === 6 && FX_CODES.has(s.slice(0, 3)) && FX_CODES.has(s.slice(3))) {
     const alt = BINANCE_ANALOGUES[s];
@@ -38,7 +42,8 @@ export function normalizeSymbol(raw) {
     };
   }
   // «ETH» → ETHUSDT; пары с известной котируемой валютой (SOLBTC, ETHUSDC…) не трогаем
-  const hasQuote = QUOTES.some((q) => s.length > q.length + 1 && s.endsWith(q));
+  const hasQuote = /[/-]/.test(input) || (!ASSETS_WITH_QUOTE_SUFFIX.has(s)
+    && QUOTES.some((q) => s.length > q.length + 1 && s.endsWith(q)));
   return { symbol: hasQuote ? s : s + 'USDT' };
 }
 
@@ -52,6 +57,22 @@ export async function fetchBinance(symbol, interval, limit = 500) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 12000);
       let r;
+      // Date не входит в CORS-safelisted response headers. /time возвращает
+      // serverTime в JSON и доступен JavaScript независимо от expose headers.
+      const serverTimePromise = (async () => {
+        const timeCtrl = new AbortController();
+        const timeTimer = setTimeout(() => timeCtrl.abort(), 5000);
+        try {
+          const response = await fetch(`${host}/api/v3/time`, { signal: timeCtrl.signal });
+          if (!response.ok) return null;
+          const payload = await response.json();
+          return Number.isFinite(payload?.serverTime) ? payload.serverTime : null;
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timeTimer);
+        }
+      })();
       try {
         r = await fetch(url, { signal: ctrl.signal });
       } finally {
@@ -68,12 +89,11 @@ export async function fetchBinance(symbol, interval, limit = 500) {
         throw err;
       }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const rows = await r.json();
+      const [rows, serverTime] = await Promise.all([r.json(), serverTimePromise]);
       if (!Array.isArray(rows)) throw new Error('Binance вернул неожиданный ответ');
       // Используем время самого ответа, а не только часы устройства: их рассинхрон
       // мог преждевременно добавить текущую незакрытую свечу в график и анализ.
-      const serverDate = Date.parse(r.headers?.get?.('Date') || '');
-      const now = Number.isFinite(serverDate) ? serverDate : Date.now();
+      const now = Number.isFinite(serverTime) ? serverTime : Date.now();
       // Отбрасываем незакрытые и некорректные строки, чтобы график и анализ
       // получали только завершённые свечи с согласованным OHLC.
       const out = rows
@@ -173,22 +193,23 @@ export function generateSynthetic(scenario, seed = 1, count = 500, tf = '15m') {
 export function parseCsv(text) {
   const lines = text.trim().split(/\r?\n/);
   const delim = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
+  const numeric = (value) => Number(delim === ';' ? value.replace(',', '.') : value);
   const rows = [];
   for (const line of lines) {
     const p = line.split(delim).map((s) => s.trim());
-    if (p.length < 5) continue;
-    let t = Number(p[0]);
+    if (p.length < 5 || !p[0]) continue;
+    let t = numeric(p[0]);
     if (Number.isNaN(t)) {
       // «2023-11-14 22:13:20» без зоны трактуем как UTC, иначе результат зависит от TZ машины
       const s = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(p[0]) ? p[0].replace(' ', 'T') + 'Z' : p[0];
       t = Date.parse(s) / 1000;
     } else if (t > 1e12) t = Math.floor(t / 1000);
-    const [o, h, l, c] = p.slice(1, 5).map(Number);
+    const [o, h, l, c] = p.slice(1, 5).map(numeric);
     if (!Number.isFinite(t) || [o, h, l, c].some((x) => !Number.isFinite(x))) continue; // заголовок/мусор
     if (!(o > 0 && h > 0 && l > 0 && c > 0) || h < l) continue; // явно битая OHLC-строка
     // Нормализуем диапазон как и анализатор, чтобы OHLC на графике совпадал
     // с теми же свечами, по которым рассчитываются индикаторы.
-    rows.push({ time: Math.floor(t), open: o, high: Math.max(h, o, c), low: Math.min(l, o, c), close: c, volume: Number(p[5]) || 0 });
+    rows.push({ time: Math.floor(t), open: o, high: Math.max(h, o, c), low: Math.min(l, o, c), close: c, volume: numeric(p[5] || '0') || 0 });
   }
   rows.sort((a, b) => a.time - b.time);
   const out = [];
@@ -212,3 +233,4 @@ export function inferTimeframe(candles) {
   const dt = diffs[Math.floor(diffs.length / 2)];
   return Object.keys(TF_SECONDS).find((k) => Math.abs(TF_SECONDS[k] - dt) <= TF_SECONDS[k] * 0.1) || null;
 }
+

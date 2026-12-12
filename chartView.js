@@ -42,19 +42,39 @@ export class ChartView {
     this.overlay = document.createElement('div');
     this.overlay.className = 'overlay';
     el.appendChild(this.overlay);
-    const loop = () => { this._drawOverlay(); requestAnimationFrame(loop); };
-    loop();
+    this._destroyed = false;
+    const loop = () => {
+      if (this._destroyed) return;
+      this._drawOverlay();
+      this._rafId = requestAnimationFrame(loop);
+    };
+    this._rafId = requestAnimationFrame(loop);
   }
 
   setData(candles, emaFast, emaSlow) {
-    this.candles.applyOptions({ priceFormat: priceFormatFor(candles) });
-    this.candles.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
-    this.volume.setData(candles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
+    const candlesChanged = candles !== this._candles;
+    if (candlesChanged) {
+      this._candles = candles;
+      this.candles.applyOptions({ priceFormat: priceFormatFor(candles) });
+      this.candles.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+      this.volume.setData(candles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
+      this.chart.timeScale().fitContent();
+      this.chart.timeScale().scrollToPosition(18, false);
+    }
     const line = (arr) => arr.map((v, i) => (v == null ? null : { time: candles[i].time, value: v })).filter(Boolean);
     this.emaF.setData(line(emaFast));
     this.emaS.setData(line(emaSlow));
-    this.chart.timeScale().fitContent();
-    this.chart.timeScale().scrollToPosition(18, false);
+  }
+
+  destroy() {
+    if (this._destroyed) return;
+    this._destroyed = true;
+    cancelAnimationFrame(this._rafId);
+    this.items = [];
+    this.lines.forEach((line) => this.candles.removePriceLine(line));
+    this.lines = [];
+    this.overlay.remove();
+    this.chart.remove();
   }
 
   // result — вывод analyze(); показываем уровни/зоны всегда, план — только для LONG/SHORT
@@ -121,7 +141,11 @@ export class ChartView {
       const y1 = this.candles.priceToCoordinate(it.high);
       const y2 = this.candles.priceToCoordinate(it.low);
       let x1 = ts.timeToCoordinate(it.time);
-      if (y1 == null || y2 == null || x1 == null) { it.node.style.display = 'none'; continue; }
+      if (y1 == null || y2 == null || x1 == null) {
+        it.node.style.display = 'none';
+        it.key = null;
+        continue;
+      }
       x1 = Math.max(0, x1);
       const x2 = it.widthBars ? Math.min(rightEdge, x1 + it.widthBars * spacing) : rightEdge;
       const key = `${x1}|${x2}|${y1}|${y2}`;
@@ -136,3 +160,4 @@ export class ChartView {
     }
   }
 }
+

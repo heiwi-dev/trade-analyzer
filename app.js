@@ -151,7 +151,9 @@ function renderPanel(r) {
         <tr><td>TP2</td><td class="pos">${fmt(p.tp2)}</td><td>1:${p.rr2.toFixed(2)}</td></tr>
         <tr><td>Объём позиции</td><td>${fmt(p.qty)}</td><td>≈ ${p.notional.toFixed(0)}</td></tr>
         <tr><td>Риск в деньгах</td><td>${p.riskAmount.toFixed(2)}</td><td></td></tr>
-      </table>${p.note ? `<p class="hint">${p.note}</p>` : ''}`;
+      </table>${p.notional > (r.params?.balance ?? 0)
+        ? `<p class="hint warning">Номинал ${p.notional.toFixed(2)} превышает депозит ${r.params.balance.toFixed(2)}. На споте такой объём недоступен без уменьшения позиции или использования плеча.</p>`
+        : ''}${p.note ? `<p class="hint">${p.note}</p>` : ''}`;
   } else {
     $('plan').innerHTML = `<h3>Причина отказа от входа</h3><ul class="reasons">${(r.reasons || []).map((x) => `<li>${x}</li>`).join('')}</ul>`;
   }
@@ -218,3 +220,4 @@ function init() {
 }
 
 init();
+

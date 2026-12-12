@@ -111,9 +111,13 @@ export function aggregate(c, factor) {
   const dt = diffs.length ? median(diffs) : 0;
   if (!(dt > 0)) return [];
   const bucketSec = dt * factor;
+  // Unix epoch начинается в четверг. Для дневных свечей, агрегируемых в
+  // недели (UTC), выравниваем бакеты по понедельнику, как Binance/TradingView.
+  const weekAligned = factor === 7 && Math.abs(dt - 86400) <= 86400 * 0.1;
+  const offset = weekAligned ? 4 * 86400 : 0; // 1970-01-05 00:00 UTC
   const groups = new Map();
   for (const k of c) {
-    const key = Math.floor(k.time / bucketSec);
+    const key = Math.floor((k.time - offset) / bucketSec);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(k);
   }
@@ -122,7 +126,7 @@ export function aggregate(c, factor) {
   return keys.map((key) => {
     const g = groups.get(key);
     return {
-      time: key * bucketSec,
+      time: key * bucketSec + offset,
       open: g[0].open,
       high: Math.max(...g.map((x) => x.high)),
       low: Math.min(...g.map((x) => x.low)),
@@ -138,3 +142,4 @@ export function median(arr) {
   const m = Math.floor(a.length / 2);
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 }
+

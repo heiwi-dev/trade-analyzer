@@ -12,7 +12,7 @@ int adxLen = input.int(14, "ADX", minval = 2)
 int erLen = input.int(20, "ER", minval = 2)
 int pivotLen = input.int(3, "Swing length", minval = 1, maxval = 20)
 int lookback = input.int(200, "Structure lookback", minval = 50, maxval = 2000)
-int htfLen = input.int(4, "Higher timeframe multiplier", minval = 2, maxval = 24)
+int htfLen = input.int(0, "Higher timeframe multiplier (0 = website default)", minval = 0, maxval = 24)
 float adxMin = input.float(20, "Minimum ADX", minval = 0)
 float erMin = input.float(0.25, "Minimum ER", minval = 0, maxval = 1)
 float minRR = input.float(2, "Minimum R:R", minval = 0.5)
@@ -29,7 +29,7 @@ float atrNow = ta.atr(atrLen)
 [diPlus, diMinus, adxNow] = ta.dmi(adxLen, adxLen)
 float path = math.sum(math.abs(ta.change(close)), erLen)
 float er = path > 0 ? math.abs(close - close[erLen]) / path : 0
-int crosses = ta.sum(ta.cross(emaFast, emaSlow) ? 1 : 0, 30)
+int crosses = math.sum(ta.cross(emaFast, emaSlow) ? 1 : 0, 30)
 bool flat = (er < erMin and adxNow < adxMin) or crosses >= 3
 
 float ph = ta.pivothigh(high, pivotLen, pivotLen)
@@ -53,7 +53,9 @@ bool enoughStructure = not na(prevHigh) and not na(prevLow) and bar_index - last
 bool structureUp = enoughStructure and lastHigh > prevHigh and lastLow > prevLow and close >= lastLow
 bool structureDown = enoughStructure and lastHigh <= prevHigh and lastLow <= prevLow and close <= lastHigh
 
-string htf = timeframe.isintraday ? str.tostring(timeframe.multiplier * htfLen) : timeframe.isdaily ? str.tostring(htfLen) + "D" : timeframe.isweekly ? str.tostring(htfLen) + "W" : "240"
+int websiteHtfFactor = timeframe.isintraday ? (timeframe.multiplier == 5 ? 12 : timeframe.multiplier == 15 ? 16 : timeframe.multiplier == 60 ? 4 : timeframe.multiplier == 240 ? 6 : 4) : timeframe.isdaily ? 7 : timeframe.isweekly ? 4 : 4
+int htfFactor = htfLen == 0 ? websiteHtfFactor : htfLen
+string htf = timeframe.isdaily ? "W" : timeframe.isweekly ? str.tostring(htfFactor) + "W" : timeframe.isintraday ? str.tostring(timeframe.multiplier * htfFactor) : "240"
 [htfFast, htfSlow, htfClose] = request.security(syminfo.tickerid, htf, [ta.ema(close, 8)[1], ta.ema(close, 21)[1], close[1]], lookahead = barmerge.lookahead_on)
 bool htfUp = htfFast > htfSlow and htfClose > htfSlow
 bool htfDown = htfFast < htfSlow and htfClose < htfSlow
@@ -68,8 +70,10 @@ float volAvg = ta.sma(volume, 20)
 bool volumeOk = volAvg > 0 and (volume >= 0.9 * volAvg or ta.sma(volume, 3) >= volAvg)
 bool emaLong = emaFast > emaSlow and emaSlow > emaSlow[10]
 bool emaShort = emaFast < emaSlow and emaSlow < emaSlow[10]
-float emaDistanceLong = close > emaFast ? close - emaFast : 0
-float emaDistanceShort = close < emaFast ? emaFast - close : 0
+float emaZoneLow = emaFast - 0.2 * atrNow
+float emaZoneHigh = emaFast + 0.2 * atrNow
+float emaDistanceLong = close > emaZoneHigh ? close - emaZoneHigh : close < emaZoneLow - 0.5 * atrNow ? 1e10 : 0
+float emaDistanceShort = close < emaZoneLow ? emaZoneLow - close : close > emaZoneHigh + 0.5 * atrNow ? 1e10 : 0
 bool locLong = emaDistanceLong <= proximityAtr * atrNow
 bool locShort = emaDistanceShort <= proximityAtr * atrNow
 float stopLong = math.min(ta.lowest(low, 3), emaFast - 0.25 * atrNow)
@@ -83,8 +87,10 @@ float rrShort = riskShort > 0 ? (close - priorSupport) / riskShort : 0
 bool rrLongOk = riskLong > 0 and riskLong <= maxStopAtr * atrNow and rrLong >= minRR
 bool rrShortOk = riskShort > 0 and riskShort <= maxStopAtr * atrNow and rrShort >= minRR
 
-int longScore = (not flat ? 10 : 0) + (structureUp ? 20 : 0) + (htfUp ? 10 : htfDown ? 0 : 5) + (emaLong ? 10 : emaFast > emaSlow ? 5 : 0) + (locLong ? 20 : 0) + (longConfirm ? 15 : close > open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrLongOk ? 15 : 0)
-int shortScore = (not flat ? 10 : 0) + (structureDown ? 20 : 0) + (htfDown ? 10 : htfUp ? 0 : 5) + (emaShort ? 10 : emaFast < emaSlow ? 5 : 0) + (locShort ? 20 : 0) + (shortConfirm ? 15 : close < open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrShortOk ? 15 : 0)
+int longRawScore = (not flat ? 10 : 0) + (structureUp ? 20 : 0) + (htfUp ? 10 : htfDown ? 0 : 5) + (emaLong ? 10 : emaFast > emaSlow ? 5 : 0) + (locLong ? 20 : 0) + (longConfirm ? 15 : close > open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrLongOk ? 15 : 0)
+int shortRawScore = (not flat ? 10 : 0) + (structureDown ? 20 : 0) + (htfDown ? 10 : htfUp ? 0 : 5) + (emaShort ? 10 : emaFast < emaSlow ? 5 : 0) + (locShort ? 20 : 0) + (shortConfirm ? 15 : close < open ? 7 : 0) + (volumeOk ? 5 : 0) + (rrShortOk ? 15 : 0)
+int longScore = math.round(longRawScore * 100.0 / 120.0)
+int shortScore = math.round(shortRawScore * 100.0 / 120.0)
 bool longSetup = barstate.isconfirmed and not flat and structureUp and locLong and rrLongOk and longScore >= minScore
 bool shortSetup = barstate.isconfirmed and not flat and structureDown and locShort and rrShortOk and shortScore >= minScore
 bool longSignal = longSetup and not longSetup[1]
@@ -101,3 +107,4 @@ plot(shortSignal ? close - riskShort * minRR : na, "SHORT target estimate", colo
 alertcondition(longSignal, "Trade Analyzer LONG", "LONG {{ticker}} {{interval}} close={{close}}")
 alertcondition(shortSignal, "Trade Analyzer SHORT", "SHORT {{ticker}} {{interval}} close={{close}}")
 alertcondition(longSignal or shortSignal, "Trade Analyzer any signal", "Trade Analyzer signal {{ticker}} {{interval}} close={{close}}")
+

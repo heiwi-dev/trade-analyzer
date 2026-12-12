@@ -240,7 +240,10 @@ export function analyze(candles, userParams = {}) {
   const er = efficiencyRatio(closes, n - 1, P.erPeriod);
   const adxNow = adxArr[n - 1] ?? 0;
   let crosses = 0;
-  for (let i = n - 30; i < n; i++) if (Math.sign(emaF[i] - emaS[i]) !== Math.sign(emaF[i - 1] - emaS[i - 1])) crosses++;
+  for (let i = Math.max(1, n - 30); i < n; i++) {
+    if (![emaF[i], emaS[i], emaF[i - 1], emaS[i - 1]].every(Number.isFinite)) continue;
+    if (Math.sign(emaF[i] - emaS[i]) !== Math.sign(emaF[i - 1] - emaS[i - 1])) crosses++;
+  }
   const flat = (er < P.erMin && adxNow < P.adxMin) || crosses >= 3;
   // Низкий ER при высоком ADX — это не тренд, а рваный рынок: честнее «переход», чем trend_*.
   const regime = flat ? 'range' : er < P.erMin ? 'transition' : st.dir === 'up' ? 'trend_up' : st.dir === 'down' ? 'trend_down' : 'transition';
@@ -442,3 +445,4 @@ function evaluateSide(side, ctx) {
   const vetoes = checks.filter((x) => x.veto && x.status === 'fail');
   return { side, checks, score, vetoes, plan, anchor };
 }
+

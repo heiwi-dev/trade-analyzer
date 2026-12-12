@@ -26,6 +26,12 @@ http
       res.writeHead(400).end('Bad request');
       return;
     }
+    // URL с декодированным NUL нельзя передавать в fs.readFile: Node выбросит
+    // синхронный ERR_INVALID_ARG_VALUE и завершит процесс сервера.
+    if (p.includes('\0')) {
+      res.writeHead(400).end('Bad request');
+      return;
+    }
     if (p === '/') p = '/index.html';
     const file = path.normalize(path.join(ROOT, p));
     const rel = path.relative(ROOT, file);
@@ -47,3 +53,4 @@ http
     });
   })
   .listen(PORT, () => console.log(`Trade Analyzer: http://localhost:${PORT}`));
+
