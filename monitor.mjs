@@ -129,7 +129,7 @@ async function main() {
   }
 
   if (process.argv.includes('--test-notification')) {
-    await sendPush(topic, 'Trade Analyzer · проверка',
+    await sendPush(topic, 'Trade Analyzer - test',
       'Канал уведомлений подключён. Монитор будет присылать только новые LONG/SHORT сигналы для BTCUSDT, EURUSDT и PAXGUSDT на 15m.', 'bell');
     console.log('Тестовое уведомление отправлено.');
     return;
