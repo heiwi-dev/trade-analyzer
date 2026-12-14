@@ -1,10 +1,23 @@
 // UI: панель управления, загрузка данных, вывод вердикта. Логика анализа — в analysis.js.
-import { fetchBinance, generateSynthetic, parseCsv, normalizeSymbol, inferTimeframe, POPULAR_SYMBOLS, SCENARIOS, HTF_FACTOR } from './data.js';
+import { fetchBinance, generateSynthetic, parseCsv, normalizeSymbol, inferTimeframe, POPULAR_SYMBOLS, SCENARIOS, HTF_FACTOR, TF_SECONDS } from './data.js';
 import { analyze, DEFAULT_PARAMS, sanitizeParams } from './analysis.js';
 import { ema } from './indicators.js';
 import { ChartView } from './chartView.js';
 
 const $ = (id) => document.getElementById(id);
+const REPORT_SYMBOLS = [['BTCUSDT', 'Bitcoin'], ['EURUSDT', 'Евро'], ['PAXGUSDT', 'Золото (PAXG)']];
+const REPORTS_KEY = 'tradeAnalyzer.dailyReports.v1';
+const REPORT_CURSORS_KEY = 'tradeAnalyzer.dailyReportCursors.v1';
+const REPORT_SCAN_MS = 60_000;
+const loadStored = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; } catch { return fallback; }
+};
+const storedReports = loadStored(REPORTS_KEY, []);
+const storedCursors = loadStored(REPORT_CURSORS_KEY, {});
+let reportRecords = Array.isArray(storedReports) ? storedReports : [];
+let reportCursors = storedCursors && typeof storedCursors === 'object' && !Array.isArray(storedCursors) ? storedCursors : {};
+let reportScanBusy = false;
+let reportCurrentDay = '';
 const PARAM_FIELDS = [
   ['atrPeriod', 'Период ATR', 1, 1], ['emaFast', 'EMA быстрая', 1, 1], ['emaSlow', 'EMA медленная', 1, 2],
   ['swingLen', 'Длина свинга (свечей)', 1, 1], ['adxMin', 'ADX мин. (флэт ниже)', 1, 0], ['erMin', 'ER мин. (шум ниже)', 0.05, 0],
@@ -46,6 +59,160 @@ function setStatus(msg, err = false) {
   $('status').className = err ? 'status err' : 'status';
 }
 
+function localDayKey(epochSeconds) {
+  const d = new Date(epochSeconds * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function reportText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+function reportPrice(value) {
+  return Number.isFinite(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: 6 }) : '—';
+}
+
+function renderReports() {
+  const day = $('report-date')?.value || localDayKey(Date.now() / 1000);
+  const rows = reportRecords.filter((r) => r.day === day).sort((a, b) => a.closeTime - b.closeTime || a.symbol.localeCompare(b.symbol));
+  const longs = rows.filter((r) => r.verdict === 'LONG').length;
+  const shorts = rows.length - longs;
+  const counts = REPORT_SYMBOLS.map(([symbol, label]) => `${label}: ${rows.filter((r) => r.symbol === symbol).length}`).join(' · ');
+  $('report-summary').innerHTML = `<span>Сигналов: <b>${rows.length}</b></span><span>LONG: <b>${longs}</b></span><span>SHORT: <b>${shorts}</b></span><span>${counts}</span>`;
+  $('report-rows').innerHTML = rows.map((r) => `
+    <tr>
+      <td>${new Date(r.closeTime * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</td>
+      <td>${reportText(r.label)}</td>
+      <td>${reportText(r.tf)}</td>
+      <td class="signal-${r.verdict === 'LONG' ? 'long' : 'short'}">${r.verdict === 'LONG' ? 'LONG' : 'SHORT'}</td>
+      <td>${Number(r.score) || 0}/100</td><td>${reportPrice(r.entry)}</td><td>${reportPrice(r.sl)}</td>
+      <td>${reportPrice(r.tp1)}</td><td>${reportPrice(r.tp2)}</td><td>${Number.isFinite(r.rr2) ? `1:${r.rr2.toFixed(2)}` : '—'}</td>
+    </tr>`).join('');
+  $('report-empty').hidden = rows.length > 0;
+}
+
+function saveReportState() {
+  try {
+    localStorage.setItem(REPORTS_KEY, JSON.stringify(reportRecords));
+    localStorage.setItem(REPORT_CURSORS_KEY, JSON.stringify(reportCursors));
+  } catch (e) {
+    $('report-status').textContent = `Не удалось сохранить отчёт в браузере: ${e.message}`;
+    $('report-status').classList.add('err');
+  }
+}
+
+async function scanDailyReports(manual = false) {
+  if (reportScanBusy) return;
+  reportScanBusy = true;
+  $('report-scan').disabled = true;
+  $('report-status').classList.remove('err');
+  const tf = $('tf').value;
+  const seconds = TF_SECONDS[tf] || 900;
+  const today = localDayKey(Date.now() / 1000);
+  if (!$('report-date').value || $('report-date').value === reportCurrentDay) $('report-date').value = today;
+  reportCurrentDay = today;
+  $('report-status').textContent = `Сканирую BTC, EUR и золото · ${tf} · закрытые свечи…`;
+  const params = sanitizeParams({ ...DEFAULT_PARAMS, htfFactor: HTF_FACTOR[tf] || 4 });
+  let added = 0, scanned = 0;
+  const errors = [];
+
+  await Promise.all(REPORT_SYMBOLS.map(async ([symbol, label]) => {
+    const cursorKey = `${today}|${tf}|${symbol}`;
+    try {
+      const candles = await fetchBinance(symbol, tf, 500);
+      const todays = [];
+      candles.forEach((c, i) => {
+        const closeTime = c.time + seconds;
+        if (localDayKey(closeTime) === today) todays.push({ c, i, closeTime });
+      });
+      if (!todays.length) return;
+
+      const cursor = reportCursors[cursorKey] || null;
+      let lastTime = cursor?.time || 0;
+      let previousSignal = cursor?.signal || null;
+      if (!cursor) {
+        const firstTodayI = todays[0].i;
+        if (firstTodayI > 0) {
+          const start = Math.max(0, firstTodayI - 499);
+          const before = analyze(candles.slice(start, firstTodayI), params);
+          previousSignal = ['LONG', 'SHORT'].includes(before.verdict) ? before.verdict : null;
+        }
+      }
+
+      for (const { c, i, closeTime } of todays) {
+        if (c.time <= lastTime) continue;
+        const start = Math.max(0, i - 499);
+        const result = analyze(candles.slice(start, i + 1), params);
+        scanned++;
+        if (result.verdict === 'LONG' || result.verdict === 'SHORT') {
+          if (result.verdict !== previousSignal) {
+            const plan = result.plan || {};
+            const key = `${symbol}|${tf}|${c.time}`;
+            const record = {
+              key, day: today, symbol, label, tf, candleTime: c.time, closeTime,
+              verdict: result.verdict, score: result.score,
+              entry: plan.entry, sl: plan.sl, tp1: plan.tp1, tp2: plan.tp2, rr2: plan.rr2,
+            };
+            const existing = reportRecords.findIndex((r) => r.key === key);
+            if (existing < 0) { reportRecords.push(record); added++; }
+            else reportRecords[existing] = record;
+          }
+          previousSignal = result.verdict;
+        } else previousSignal = null;
+        lastTime = c.time;
+      }
+      if (lastTime) reportCursors[cursorKey] = { time: lastTime, signal: previousSignal };
+    } catch (e) {
+      errors.push(`${label}: ${e.message}`);
+    }
+  }));
+
+  saveReportState();
+  renderReports();
+  const checkedAt = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (errors.length) {
+    $('report-status').textContent = `Проверено ${scanned} свечей; новых сигналов: ${added}. Ошибки: ${errors.join(' · ')}`;
+    $('report-status').classList.add('err');
+  } else {
+    $('report-status').textContent = `Проверено ${scanned} новых закрытых свечей; добавлено сигналов: ${added}. Последняя проверка ${checkedAt}. Сбор идёт, пока страница открыта.`;
+  }
+  $('report-scan').disabled = false;
+  reportScanBusy = false;
+}
+
+function exportDailyReport() {
+  const day = $('report-date').value || localDayKey(Date.now() / 1000);
+  const rows = reportRecords.filter((r) => r.day === day).sort((a, b) => a.closeTime - b.closeTime);
+  const fields = ['Дата', 'Время', 'Инструмент', 'Таймфрейм', 'Сигнал', 'Оценка', 'Entry', 'SL', 'TP1', 'TP2', 'RR'];
+  const values = rows.map((r) => [r.day, new Date(r.closeTime * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), r.label, r.tf, r.verdict, r.score, r.entry, r.sl, r.tp1, r.tp2, r.rr2]);
+  const csv = [fields, ...values].map((row) => row.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = `trade-report-${day}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function initTabsAndReports() {
+  document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((tab) => {
+      const active = tab === button;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    $('chart-view').hidden = button.dataset.view !== 'chart-view';
+    $('reports-view').hidden = button.dataset.view !== 'reports-view';
+    if (button.dataset.view === 'reports-view') scanDailyReports();
+  }));
+  $('report-date').value = localDayKey(Date.now() / 1000);
+  reportCurrentDay = $('report-date').value;
+  $('report-date').addEventListener('change', renderReports);
+  $('report-scan').addEventListener('click', () => scanDailyReports(true));
+  $('report-export').addEventListener('click', exportDailyReport);
+  renderReports();
+  scanDailyReports();
+  setInterval(() => scanDailyReports(), REPORT_SCAN_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scanDailyReports(); });
+}
+
 async function loadData() {
   const source = $('source').value;
   const myReq = ++reqId; // защита от гонки: ответ на устаревший запрос не перезапишет график
@@ -73,7 +240,9 @@ async function loadData() {
       const csvTf = inferTimeframe(candles);
       meta.label = `CSV · ${candles.length} свечей${csvTf ? ' · ' + csvTf : ' · ТФ не определён'}`;
     }
-    $('chart-title').textContent = meta.label;
+    const chartTitleParts = meta.label.split(' · ');
+    $('chart-symbol').textContent = chartTitleParts.shift() || 'График';
+    $('chart-title').textContent = chartTitleParts.join(' · ');
     setStatus(`Загружено свечей: ${candles.length}`);
     runAnalysis(); // он же перерисовывает график под актуальные параметры
   } catch (e) {
@@ -217,6 +386,7 @@ function init() {
   });
   syncSourceUi();
   loadData();
+  initTabsAndReports();
 }
 
 init();
