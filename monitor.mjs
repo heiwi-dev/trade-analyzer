@@ -18,7 +18,7 @@ const LOG_FILE = path.join(APP_DIR, 'monitor.log');
 const SYMBOLS = ['BTCUSDT', 'EURUSD', 'PAXGUSDT'];
 const INTERVAL = '15m';
 const BAR_SECONDS = TF_SECONDS[INTERVAL] || 900;
-const POLL_MS = 60_000;
+const POLL_MS = 15_000;
 const HTF_FACTOR = 16;
 
 async function log(message) {
