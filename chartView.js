@@ -3,7 +3,7 @@
 
 // Минимализм: свечи и сигналы — только зелёный/красный, всё остальное — оттенки серого.
 const COLORS = {
-  up: '#3fb68b', down: '#e5645a', ema1: '#e6e6e3', ema2: '#6d7078', ink: '#e6e6e3',
+  up: '#26a69a', down: '#ef5350', ema1: '#d5d9e0', ema2: '#87909f', ink: '#e6e6e3',
   sup: 'rgba(63,182,139,.4)', res: 'rgba(229,100,90,.4)',
 };
 
@@ -17,25 +17,38 @@ function priceFormatFor(candles) {
 export class ChartView {
   constructor(el) {
     this.el = el;
+    this.readout = document.getElementById('chart-readout');
     this.chart = LightweightCharts.createChart(el, {
       autoSize: true,
-      layout: { background: { type: 'solid', color: '#111214' }, textColor: '#85888f', fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif', fontSize: 11 },
-      grid: { vertLines: { visible: false }, horzLines: { color: '#17191c' } },
+      layout: { background: { type: 'solid', color: '#0c0d10' }, textColor: '#8b909a', fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif', fontSize: 11 },
+      grid: { vertLines: { color: '#17191f' }, horzLines: { color: '#17191f' } },
       crosshair: {
-        mode: 0,
-        vertLine: { color: '#3a3d44', labelBackgroundColor: '#25272c' },
-        horzLine: { color: '#3a3d44', labelBackgroundColor: '#25272c' },
+        mode: LightweightCharts.CrosshairMode.Normal,
+        vertLine: { color: '#687080', labelBackgroundColor: '#343943', width: 1, style: 3 },
+        horzLine: { color: '#687080', labelBackgroundColor: '#343943', width: 1, style: 3 },
       },
-      rightPriceScale: { borderVisible: false },
-      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 18 },
+      rightPriceScale: { borderColor: '#24272e', minimumWidth: 76, scaleMargins: { top: 0.08, bottom: 0.18 } },
+      timeScale: { borderColor: '#24272e', timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 8, minBarSpacing: 2 },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
     });
     this.candles = this.chart.addCandlestickSeries({
       upColor: COLORS.up, downColor: COLORS.down, borderVisible: false, wickUpColor: COLORS.up, wickDownColor: COLORS.down,
+      lastValueVisible: true, priceLineVisible: true, priceLineColor: '#8b909a', priceLineStyle: 2,
     });
     this.emaF = this.chart.addLineSeries({ color: COLORS.ema1, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     this.emaS = this.chart.addLineSeries({ color: COLORS.ema2, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     this.volume = this.chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false });
-    this.volume.priceScale().applyOptions({ scaleMargins: { top: 0.88, bottom: 0 } });
+    this.volume.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0.02 } });
+
+    this._onCrosshair = (param) => {
+      if (!this.readout) return;
+      const candle = param?.seriesData?.get(this.candles);
+      if (!candle) { this._showReadout(this._lastCandle); return; }
+      this._showReadout(candle);
+    };
+    this.chart.subscribeCrosshairMove(this._onCrosshair);
+    this._initToolbar();
 
     this.lines = [];
     this.items = [];
@@ -55,11 +68,14 @@ export class ChartView {
     const candlesChanged = candles !== this._candles;
     if (candlesChanged) {
       this._candles = candles;
+      this._lastCandle = candles[candles.length - 1];
       this.candles.applyOptions({ priceFormat: priceFormatFor(candles) });
       this.candles.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
       this.volume.setData(candles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
       this.chart.timeScale().fitContent();
-      this.chart.timeScale().scrollToPosition(18, false);
+      this.chart.timeScale().scrollToPosition(6, false);
+      this._showReadout(this._lastCandle);
+      this._setActiveRange('all');
     }
     const line = (arr) => arr.map((v, i) => (v == null ? null : { time: candles[i].time, value: v })).filter(Boolean);
     this.emaF.setData(line(emaFast));
@@ -73,8 +89,53 @@ export class ChartView {
     this.items = [];
     this.lines.forEach((line) => this.candles.removePriceLine(line));
     this.lines = [];
+    this.chart.unsubscribeCrosshairMove(this._onCrosshair);
     this.overlay.remove();
     this.chart.remove();
+  }
+
+  _showReadout(candle) {
+    if (!this.readout) return;
+    if (!candle) { this.readout.textContent = 'O —   H —   L —   C —'; return; }
+    const digits = priceFormatFor([candle]).precision;
+    const fmt = (x) => Number(x).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    const direction = candle.close >= candle.open ? 'up' : 'down';
+    this.readout.innerHTML = `<span>O <b>${fmt(candle.open)}</b></span><span>H <b>${fmt(candle.high)}</b></span><span>L <b>${fmt(candle.low)}</b></span><span>C <b class="${direction}">${fmt(candle.close)}</b></span>`;
+  }
+
+  _setActiveRange(range) {
+    this.el.closest('.chart-wrap')?.querySelectorAll('[data-range]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.range === range);
+    });
+  }
+
+  _initToolbar() {
+    const wrap = this.el.closest('.chart-wrap');
+    wrap?.querySelectorAll('[data-range]').forEach((button) => button.addEventListener('click', () => {
+      const data = this._candles || [];
+      if (!data.length) return;
+      const tf = data.length > 1 ? data[data.length - 1].time - data[data.length - 2].time : 900;
+      const bars = { '1d': 86400, '1w': 604800, '1m': 2592000 }[button.dataset.range];
+      if (bars) {
+        const count = Math.max(2, Math.min(data.length, Math.ceil(bars / tf)));
+        const end = data.length - 1 + 6;
+        this.chart.timeScale().setVisibleLogicalRange({ from: end - count, to: end });
+      } else this.chart.timeScale().fitContent();
+      this._setActiveRange(button.dataset.range);
+    }));
+    document.getElementById('chart-reset')?.addEventListener('click', () => {
+      if (!this._candles?.length) return;
+      const count = Math.min(100, this._candles.length);
+      this.chart.timeScale().setVisibleLogicalRange({ from: this._candles.length - count, to: this._candles.length + 6 });
+      this._setActiveRange('');
+    });
+    document.getElementById('chart-fullscreen')?.addEventListener('click', async () => {
+      const target = this.el.closest('.chart-wrap');
+      try {
+        if (!document.fullscreenElement) await target?.requestFullscreen();
+        else await document.exitFullscreen();
+      } catch { /* Fullscreen may be disabled by the browser. */ }
+    });
   }
 
   // result — вывод analyze(); показываем уровни/зоны всегда, план — только для LONG/SHORT
