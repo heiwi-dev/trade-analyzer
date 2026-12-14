@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analysis.js';
-import { fetchBinance } from './data.js';
+import { fetchBinance, TF_SECONDS } from './data.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = process.env.MONITOR_DATA_DIR || (process.env.APPDATA
@@ -17,6 +17,7 @@ const STATE_FILE = path.join(APP_DIR, 'monitor-state.json');
 const LOG_FILE = path.join(APP_DIR, 'monitor.log');
 const SYMBOLS = ['BTCUSDT', 'EURUSDT', 'PAXGUSDT'];
 const INTERVAL = '15m';
+const BAR_SECONDS = TF_SECONDS[INTERVAL] || 900;
 const POLL_MS = 60_000;
 const HTF_FACTOR = 16;
 
@@ -44,7 +45,7 @@ function price(value) {
 
 function formatAlert(symbol, verdict, result, candle) {
   const plan = result.plan;
-  const candleTime = new Date(candle.time * 1000).toLocaleString('ru-RU', {
+  const candleTime = new Date((candle.time + BAR_SECONDS) * 1000).toLocaleString('ru-RU', {
     timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short',
   });
   const lines = [
@@ -78,35 +79,86 @@ async function sendPush(topic, title, message, tags) {
   if (!response.ok) throw new Error(`ntfy HTTP ${response.status}: ${await response.text()}`);
 }
 
-async function scanSymbol(symbol, state, topic, dryRun = false) {
-  const candles = await fetchBinance(symbol, INTERVAL, 500);
-  if (candles.length < 200) throw new Error(`${symbol}: недостаточно закрытых свечей (${candles.length})`);
-  const candle = candles.at(-1);
-  const result = analyze(candles, { htfFactor: HTF_FACTOR });
-  const previous = state.symbols[symbol] || { verdict: 'NO TRADE' };
-  const verdict = result.verdict;
-  const newSignal = verdict !== 'NO TRADE' && previous.verdict !== verdict;
+function savedCandleTime(entry, symbol) {
+  const raw = entry?.lastCandle;
+  if (Number.isFinite(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  const suffix = raw.startsWith(`${symbol}:`) ? raw.slice(symbol.length + 1) : raw;
+  const time = Number(suffix);
+  return Number.isFinite(time) ? time : null;
+}
 
-  if (newSignal) {
-    const message = formatAlert(symbol, verdict, result, candle);
-    if (dryRun) {
-      console.log(`\n[DRY RUN]\n${message}\n`);
-    } else {
-      await sendPush(topic, `${symbol} ${verdict}`, message,
-        verdict === 'LONG' ? 'chart_increasing' : 'chart_decreasing');
-      await log(`Уведомление отправлено: ${symbol} ${verdict}, свеча ${new Date(candle.time * 1000).toISOString()}, score ${result.score}`);
+// Fetch enough history for the 500-bar analysis window, then page forward through
+// every closed candle since the saved cursor. This catches signals during delayed Actions runs.
+async function fetchCandlesForCatchup(symbol, lastTime) {
+  if (!Number.isFinite(lastTime)) return fetchBinance(symbol, INTERVAL, 500);
+
+  let startMs = Math.max(0, lastTime - 499 * BAR_SECONDS) * 1000;
+  const all = [];
+  const seen = new Set();
+  for (;;) {
+    const page = await fetchBinance(symbol, INTERVAL, 1000, startMs);
+    if (!page.length) break;
+    for (const candle of page) {
+      if (!seen.has(candle.time)) { all.push(candle); seen.add(candle.time); }
+    }
+    const nextMs = (page.at(-1).time + BAR_SECONDS) * 1000;
+    if (nextMs <= startMs) throw new Error(`${symbol}: Binance вернул повторяющуюся страницу свечей`);
+    startMs = nextMs;
+    if (page.length < 1000) break;
+  }
+  all.sort((a, b) => a.time - b.time);
+  if (!all.length) throw new Error(`${symbol}: не удалось получить свечи для продолжения сканирования`);
+  return all;
+}
+
+async function scanSymbol(symbol, state, topic, dryRun = false) {
+  const previous = state.symbols[symbol] || null;
+  const lastTime = savedCandleTime(previous, symbol);
+  const candles = await fetchCandlesForCatchup(symbol, lastTime);
+  if (candles.length < 120) throw new Error(`${symbol}: недостаточно закрытых свечей (${candles.length})`);
+
+  // A new monitor starts from the latest closed candle; an existing monitor resumes
+  // strictly after its saved candle and evaluates every intervening close in order.
+  let from = lastTime == null ? candles.length - 1 : candles.findIndex((c) => c.time > lastTime);
+  if (from < 0) from = candles.length;
+  let verdict = previous?.verdict || 'NO TRADE';
+  let result = null, candle = null, sent = 0, scanned = 0;
+
+  for (let i = from; i < candles.length; i++) {
+    candle = candles[i];
+    const windowStart = Math.max(0, i - 499);
+    result = analyze(candles.slice(windowStart, i + 1), { htfFactor: HTF_FACTOR });
+    const nextVerdict = result.verdict;
+    const newSignal = nextVerdict !== 'NO TRADE' && nextVerdict !== verdict;
+
+    if (newSignal) {
+      const message = formatAlert(symbol, nextVerdict, result, candle);
+      if (dryRun) {
+        console.log(`\n[DRY RUN]\n${message}\n`);
+      } else {
+        // Do not advance the cursor until the push is accepted; a failed send is retried next run.
+        await sendPush(topic, `${symbol} ${nextVerdict}`, message,
+          nextVerdict === 'LONG' ? 'chart_increasing' : 'chart_decreasing');
+        sent++;
+        await log(`Уведомление отправлено: ${symbol} ${nextVerdict}, свеча ${new Date(candle.time * 1000).toISOString()}, score ${result.score}`);
+      }
+    }
+
+    verdict = nextVerdict;
+    const candleKey = `${symbol}:${candle.time}`;
+    state.symbols[symbol] = { verdict, lastCandle: candleKey };
+    scanned++;
+    if (!dryRun) {
+      const detail = result.plan
+        ? `score ${result.score}, entry ${price(result.plan.entry)}, SL ${price(result.plan.sl)}, TP2 ${price(result.plan.tp2)}`
+        : `score ${result.score}`;
+      await log(`${symbol} ${INTERVAL}: ${verdict}; свеча ${new Date(candle.time * 1000).toISOString()}; ${detail}`);
+      await writeState(state);
     }
   }
 
-  const candleKey = `${symbol}:${candle.time}`;
-  if (!dryRun && state.symbols[symbol]?.lastCandle !== candleKey) {
-    const detail = result.plan
-      ? `score ${result.score}, entry ${price(result.plan.entry)}, SL ${price(result.plan.sl)}, TP2 ${price(result.plan.tp2)}`
-      : `score ${result.score}`;
-    await log(`${symbol} ${INTERVAL}: ${verdict}; ${detail}`);
-  }
-  state.symbols[symbol] = { verdict, lastCandle: candleKey };
-  return { symbol, verdict, score: result.score, summary: result.summary, candleTime: candle.time };
+  return { symbol, verdict, score: result?.score ?? previous?.score ?? 0, summary: result?.summary ?? 'Нет новых закрытых свечей', candleTime: candle?.time ?? lastTime, scanned, sent };
 }
 
 async function main() {
