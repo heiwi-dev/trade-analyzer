@@ -47,12 +47,15 @@ export function normalizeSymbol(raw) {
   return { symbol: hasQuote ? s : s + 'USDT' };
 }
 
-export async function fetchBinance(symbol, interval, limit = 500) {
+export async function fetchBinance(symbol, interval, limit = 500, startTime = null, endTime = null) {
   const sym = symbol.toUpperCase();
   let lastErr;
   for (const host of HOSTS) {
     try {
-      const url = `${host}/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=${limit}`;
+      const query = new URLSearchParams({ symbol: sym, interval, limit: String(Math.min(1000, Math.max(1, Math.floor(limit)))) });
+      if (Number.isFinite(startTime)) query.set('startTime', String(Math.floor(startTime)));
+      if (Number.isFinite(endTime)) query.set('endTime', String(Math.floor(endTime)));
+      const url = `${host}/api/v3/klines?${query}`;
       // без таймаута UI может висеть на «Загрузка…» бесконечно
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 12000);
@@ -103,7 +106,10 @@ export async function fetchBinance(symbol, interval, limit = 500) {
           && k.time > 0 && k.open > 0 && k.close > 0 && k.low > 0 && k.high >= k.low
           && k.high >= Math.max(k.open, k.close) && k.low <= Math.min(k.open, k.close)
           && k.volume >= 0);
-      if (!out.length) throw new SymbolError(`Для «${sym}» на таймфрейме ${interval} нет закрытых свечей.`);
+      if (!out.length) {
+        if (Number.isFinite(startTime)) return [];
+        throw new SymbolError(`Для «${sym}» на таймфрейме ${interval} нет закрытых свечей.`);
+      }
       return out;
     } catch (e) {
       if (e instanceof SymbolError || e.fatal) throw e;
