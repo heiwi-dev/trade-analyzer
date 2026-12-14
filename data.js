@@ -50,8 +50,8 @@ export function normalizeSymbol(raw) {
 }
 
 // Реальные EUR/USD OHLC свечи из Forex feed. API отвечает свечами newest-first;
-// открытые бары исключаются, затем данные приводятся к общему формату по возрастанию времени.
-export async function fetchForexCandles(interval, limit = 500, startTime = null) {
+// includeOpen показывает формирующуюся свечу на графике; по умолчанию возвращаются только закрытые бары.
+export async function fetchForexCandles(interval, limit = 500, startTime = null, includeOpen = false) {
   const query = new URLSearchParams({ interval, limit: String(Math.min(1000, Math.max(1, Math.floor(limit)))) });
   if (Number.isFinite(startTime)) query.set('from', new Date(startTime * 1000).toISOString());
   const ctrl = new AbortController();
@@ -62,11 +62,12 @@ export async function fetchForexCandles(interval, limit = 500, startTime = null)
     const payload = await response.json();
     if (payload?.symbol !== 'EURUSD' || !Array.isArray(payload.bars)) throw new Error('Forex API вернул неожиданный ответ');
     const out = payload.bars
-      .filter((bar) => !bar.isOpen)
+      .filter((bar) => includeOpen || !bar.isOpen)
       .map((bar) => ({
         time: Math.floor(Date.parse(bar.openTime) / 1000),
         open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
         volume: Number(bar.tickVolume ?? bar.volume ?? 0),
+        isOpen: Boolean(bar.isOpen),
       }))
       .filter((bar) => [bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite)
         && bar.time > 0 && bar.open > 0 && bar.close > 0 && bar.low > 0 && bar.high >= bar.low
