@@ -9,6 +9,7 @@ const REPORT_SYMBOLS = [['BTCUSDT', 'Bitcoin'], ['EURUSD', 'EUR/USD'], ['PAXGUSD
 const REPORTS_KEY = 'tradeAnalyzer.dailyReports.v1';
 const REPORT_CURSORS_KEY = 'tradeAnalyzer.dailyReportCursors.v1';
 const REPORT_SCAN_MS = 60_000;
+const CHART_REFRESH_MS = 15_000;
 const loadStored = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; } catch { return fallback; }
 };
@@ -26,7 +27,7 @@ const PARAM_FIELDS = [
   ['riskPct', 'Риск на сделку, %', 0.1, 0.01], ['balance', 'Депозит', 100, 1],
 ];
 
-let chartView, candles = [], meta = { label: '' }, debounceId, reqId = 0, dataSource = '';
+let chartView, candles = [], displayCandles = [], meta = { label: '' }, debounceId, reqId = 0, dataSource = '', chartRefreshBusy = false;
 const CUSTOM = '__custom__'; // пункт «Свой тикер…» в выпадающем списке
 
 function buildParamInputs() {
@@ -216,10 +217,10 @@ function initTabsAndReports() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scanDailyReports(); });
 }
 
-async function loadData() {
+async function loadData({ preserveViewport = false } = {}) {
   const source = $('source').value;
   const myReq = ++reqId; // защита от гонки: ответ на устаревший запрос не перезапишет график
-  setStatus('Загрузка данных…');
+  if (!preserveViewport) setStatus('Загрузка данных…');
   try {
     if (source === 'binance') {
       const norm = normalizeSymbol($('symbol').value);
@@ -230,10 +231,12 @@ async function loadData() {
       syncSymbolList(displaySymbol);
       const isForex = norm.market === 'forex';
       const data = isForex
-        ? await fetchForexCandles($('tf').value, 500)
+        ? await fetchForexCandles($('tf').value, 500, null, true)
         : await fetchBinance(symbol, $('tf').value, 500);
       if (myReq !== reqId) return;
-      candles = data;
+      displayCandles = data;
+      candles = isForex ? data.filter((bar) => !bar.isOpen) : data;
+      if (!candles.length) throw new Error('Forex feed не вернул закрытых свечей для анализа');
       dataSource = isForex ? 'forex' : 'binance';
       meta.label = isForex
         ? `${displaySymbol} · Forex · ${$('tf').value} · Biquote`
@@ -241,6 +244,7 @@ async function loadData() {
     } else if (source === 'synthetic') {
       const seed = parseInt($('seed').value, 10) || 1;
       candles = generateSynthetic($('scenario').value, seed, 500, $('tf').value);
+      displayCandles = candles;
       dataSource = 'synthetic';
       meta.label = `Синтетика: ${SCENARIOS[$('scenario').value]} · seed ${seed} · ${$('tf').value}`;
     } else {
@@ -252,8 +256,12 @@ async function loadData() {
     const chartTitleParts = meta.label.split(' · ');
     $('chart-symbol').textContent = chartTitleParts.shift() || 'График';
     $('chart-title').textContent = chartTitleParts.join(' · ');
-    setStatus(`Загружено свечей: ${candles.length}${dataSource === 'forex' ? ' · EUR/USD · Forex feed Biquote' : ''}`);
-    runAnalysis(); // он же перерисовывает график под актуальные параметры
+    if (preserveViewport) {
+      $('status').textContent = `Обновлено: ${new Date().toLocaleTimeString('ru-RU')}${dataSource === 'forex' ? ' · EUR/USD · Forex feed Biquote' : ''}`;
+    } else {
+      setStatus(`Загружено свечей: ${candles.length}${dataSource === 'forex' ? ' · EUR/USD · Forex feed Biquote' : ''}`);
+    }
+    runAnalysis({ preserveViewport }); // анализ получает только закрытые свечи
   } catch (e) {
     if (myReq !== reqId) return;
     markStale();
@@ -276,7 +284,7 @@ function syncSymbolList(symbol) {
   $('symbol-list').value = POPULAR_SYMBOLS.some(([s]) => s === symbol) ? symbol : CUSTOM;
 }
 
-function runAnalysis() {
+function runAnalysis({ preserveViewport = false } = {}) {
   if (!candles.length) return;
   try {
     const P = readParams();
@@ -284,7 +292,9 @@ function runAnalysis() {
     // EMA на графике — по тем же (санитизированным) периодам, что и в анализе
     const RP = sanitizeParams(P);
     const closes = candles.map((c) => c.close);
-    chartView.setData(candles, ema(closes, RP.emaFast), ema(closes, RP.emaSlow));
+    chartView.setData(candles, ema(closes, RP.emaFast), ema(closes, RP.emaSlow), {
+      preserveViewport, displayCandles: displayCandles.length ? displayCandles : candles,
+    });
     chartView.render(result, candles);
     renderPanel(result);
   } catch (e) {
@@ -386,6 +396,7 @@ function init() {
     const parsed = parseCsv(await f.text());
     if (!parsed.length) { setStatus('CSV: не найдено ни одной корректной свечи (time,open,high,low,close)', true); return; }
     candles = parsed;
+    displayCandles = parsed;
     dataSource = 'csv';
     loadData();
   });
@@ -396,6 +407,17 @@ function init() {
   syncSourceUi();
   loadData();
   initTabsAndReports();
+  setInterval(() => {
+    if (chartRefreshBusy || document.hidden || $('source').value !== 'binance') return;
+    chartRefreshBusy = true;
+    loadData({ preserveViewport: true }).finally(() => { chartRefreshBusy = false; });
+  }, CHART_REFRESH_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && $('source').value === 'binance' && !chartRefreshBusy) {
+      chartRefreshBusy = true;
+      loadData({ preserveViewport: true }).finally(() => { chartRefreshBusy = false; });
+    }
+  });
 }
 
 init();
