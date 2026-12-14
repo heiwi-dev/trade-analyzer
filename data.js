@@ -12,7 +12,7 @@ export const POPULAR_SYMBOLS = [
   ['BTCUSDT', 'Bitcoin'], ['ETHUSDT', 'Ethereum'], ['SOLUSDT', 'Solana'], ['BNBUSDT', 'BNB'],
   ['XRPUSDT', 'XRP'], ['DOGEUSDT', 'Dogecoin'], ['ADAUSDT', 'Cardano'], ['LINKUSDT', 'Chainlink'],
   ['AVAXUSDT', 'Avalanche'], ['TRXUSDT', 'TRON'], ['DOTUSDT', 'Polkadot'], ['LTCUSDT', 'Litecoin'],
-  ['EURUSDT', 'Евро / USDT'], ['PAXGUSDT', 'Золото (PAXG) / USDT'],
+  ['EURUSD', 'EUR/USD · прокси EURUSDT'], ['EURUSDT', 'Евро / USDT'], ['PAXGUSDT', 'Золото (PAXG) / USDT'],
 ];
 
 // Ошибка «такого инструмента нет у источника» — отдельный класс, чтобы не путать с сетевыми сбоями
@@ -32,6 +32,8 @@ export function normalizeSymbol(raw) {
   const input = String(raw ?? '').split(':').pop();
   const s = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!s) return { error: 'Введите тикер, например BTCUSDT, ETH или SOL/USDT.' };
+  // Binance не торгует spot EURUSD. Показываем знакомый тикер, но явно указываем прокси EURUSDT.
+  if (s === 'EURUSD') return { symbol: 'EURUSDT', displaySymbol: 'EURUSD', proxy: true };
   if (s.length === 6 && FX_CODES.has(s.slice(0, 3)) && FX_CODES.has(s.slice(3))) {
     const alt = BINANCE_ANALOGUES[s];
     return {
