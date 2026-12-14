@@ -1,7 +1,7 @@
 /* Minimal theme: monochrome ink on near-black, green/red only for direction.
    Structure comes from spacing, not boxes. Single source of styles (index.html links this file). */
 :root {
-  --bg: #111214; --ink: #e6e6e3; --mute: #85888f; --faint: #4c4f56; --line: #1c1e22;
+  --bg: #0c0d10; --ink: #e6e6e3; --mute: #858b96; --faint: #4c525e; --line: #22262d;
   --long: #3fb68b; --short: #e5645a; --warn: #c4a052;
   color-scheme: dark;
 }
@@ -12,7 +12,7 @@ body { background: var(--bg); color: var(--ink); font: 13px/1.55 "Segoe UI Varia
 ::selection { background: rgba(230,230,227,.18); }
 
 /* ---- top bar ---- */
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 22px; padding: 14px 22px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 22px; padding: 11px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .brand { align-self: center; margin-right: 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .brand span { color: var(--mute); font-weight: 400; }
 .row { display: flex; align-items: flex-end; gap: 18px; }
@@ -32,12 +32,48 @@ button.primary:hover { background: #fff; color: var(--bg); }
 .status { align-self: center; max-width: 340px; color: var(--mute); font-size: 11.5px; }
 .status.err { color: var(--short); }
 
+/* ---- page tabs and daily report ---- */
+.tabs { display: flex; gap: 22px; padding: 0 22px; border-bottom: 1px solid var(--line); }
+.tab { padding: 10px 0; border-bottom: 2px solid transparent; color: var(--mute); }
+.tab.active { border-bottom-color: var(--ink); color: var(--ink); }
+.reports-view { flex: 1; min-height: 0; overflow: auto; padding: 26px 28px; }
+.reports-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 18px; }
+.reports-head h1 { margin: 0 0 5px; font-size: 20px; font-weight: 550; }
+.reports-head p { margin: 0; color: var(--mute); }
+.reports-head .reports-note { margin-top: 6px; font-size: 11.5px; }
+.reports-actions { display: flex; align-items: flex-end; gap: 18px; flex: none; }
+.report-status { margin: 16px 0 10px; color: var(--mute); font-size: 11.5px; }
+.report-status.err { color: var(--short); }
+.report-summary { display: flex; flex-wrap: wrap; gap: 22px; margin: 14px 0; color: var(--mute); font-size: 12px; }
+.report-summary b { margin-left: 5px; color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.report-table-wrap { overflow-x: auto; }
+.report-table { min-width: 880px; }
+.report-table th { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); color: var(--mute); font-size: 11px; font-weight: 500; text-align: left; white-space: nowrap; }
+.report-table td { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.report-table td:first-child, .report-table td:nth-child(n+4) { color: var(--ink); text-align: left; }
+.report-table td.signal-long { color: var(--long); font-weight: 600; }
+.report-table td.signal-short { color: var(--short); font-weight: 600; }
+.report-empty { padding: 30px 0; color: var(--mute); text-align: center; }
+
 /* ---- layout ---- */
 .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr minmax(300px, 330px); }
-.chart-wrap { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.chart-title { position: absolute; z-index: 5; top: 14px; left: 22px; font-size: 11.5px; color: var(--mute); pointer-events: none; text-shadow: 0 0 4px var(--bg); }
-#chart { flex: 1; min-height: 340px; position: relative; }
-.legend { display: flex; flex-wrap: wrap; align-items: center; padding: 10px 22px; font-size: 11px; color: var(--mute); }
+.chart-wrap { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.chart-toolbar { min-height: 54px; padding: 8px 18px; display: flex; align-items: center; gap: 18px; border-bottom: 1px solid var(--line); background: #0e1014; }
+.chart-symbol { display: flex; flex-direction: column; min-width: 155px; line-height: 1.35; }
+.chart-symbol strong { color: var(--ink); font-size: 13px; font-weight: 600; }
+.chart-title { color: var(--mute); font-size: 10.5px; }
+.chart-readout { display: flex; flex: 1; flex-wrap: wrap; gap: 12px; color: var(--mute); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.chart-readout span { white-space: nowrap; }
+.chart-readout b { color: var(--ink); font-weight: 500; }
+.chart-readout b.up { color: #26a69a; } .chart-readout b.down { color: #ef5350; }
+.chart-actions, .range-buttons { display: flex; align-items: center; gap: 3px; }
+.chart-actions button { min-width: 29px; height: 27px; min-height: 27px; padding: 3px 7px; border: 0; border-radius: 4px; color: var(--mute); font-size: 11px; }
+.chart-actions button:hover, .chart-actions button.active { background: #242831; color: var(--ink); }
+.chart-actions #chart-reset, .chart-actions #chart-fullscreen { font-size: 18px; }
+#chart { flex: 1; min-height: 320px; position: relative; }
+.chart-wrap:fullscreen { width: 100vw; height: 100vh; background: var(--bg); }
+.chart-wrap:fullscreen #chart { min-height: 0; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; min-height: 36px; padding: 7px 18px; font-size: 10.5px; color: var(--mute); border-top: 1px solid var(--line); }
 .legend i { display: inline-block; width: 12px; height: 2px; margin: 0 6px 0 18px; vertical-align: middle; }
 .legend i:first-child { margin-left: 0; }
 
@@ -101,6 +137,17 @@ details[open] summary { margin-bottom: 14px; }
   .layout { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .verdict { position: static; margin-top: 0; padding-top: 0; }
+  .reports-view { padding: 20px 16px; }
+  .reports-head { align-items: flex-start; flex-direction: column; }
+  .reports-actions { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  .chart-toolbar { align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }
+  .chart-symbol { min-width: 0; flex: 1; }
+  .chart-readout { order: 3; flex-basis: 100%; gap: 10px; }
+  .chart-actions { margin-left: auto; }
+  #chart { min-height: 300px; }
+  .legend { padding-left: 12px; padding-right: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #score-bar { transition: none; }
