@@ -174,7 +174,7 @@ async function main() {
     }
   }
   const topic = process.env.NTFY_TOPIC || config.ntfyTopic;
-  if (!dryRun && (!topic || !/^[A-Za-z0-9_-]{16,}$/.test(topic))) {
+  if (!dryRun && (!topic || !/^[A-Za-z0-9_-]{16,64}$/.test(topic))) {
     console.error('В monitor-config.json отсутствует корректный ntfyTopic.');
     process.exitCode = 1;
     return;
