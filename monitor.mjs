@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Background signal monitor for BTCUSDT, EURUSDT and PAXGUSDT.
+// Background signal monitor for BTCUSDT, EURUSD and PAXGUSDT.
 // Sends push alerts through ntfy.sh; it never places orders.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analysis.js';
-import { fetchBinance, TF_SECONDS } from './data.js';
+import { fetchBinance, fetchForexCandles, TF_SECONDS } from './data.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = process.env.MONITOR_DATA_DIR || (process.env.APPDATA
@@ -15,7 +15,7 @@ const APP_DIR = process.env.MONITOR_DATA_DIR || (process.env.APPDATA
 const CONFIG_FILE = path.join(APP_DIR, 'monitor-config.json');
 const STATE_FILE = path.join(APP_DIR, 'monitor-state.json');
 const LOG_FILE = path.join(APP_DIR, 'monitor.log');
-const SYMBOLS = ['BTCUSDT', 'EURUSDT', 'PAXGUSDT'];
+const SYMBOLS = ['BTCUSDT', 'EURUSD', 'PAXGUSDT'];
 const INTERVAL = '15m';
 const BAR_SECONDS = TF_SECONDS[INTERVAL] || 900;
 const POLL_MS = 60_000;
@@ -38,8 +38,9 @@ async function writeState(state) {
   await fs.rename(tmp, STATE_FILE);
 }
 
-function price(value) {
+function price(value, symbol = '') {
   if (!Number.isFinite(value)) return '—';
+  if (symbol === 'EURUSD') return value.toFixed(5);
   return value >= 1000 ? value.toFixed(2) : value >= 1 ? value.toFixed(4) : value.toPrecision(6);
 }
 
@@ -55,8 +56,8 @@ function formatAlert(symbol, verdict, result, candle) {
   ];
   if (plan) {
     lines.push(
-      `Entry ${price(plan.entry)} · SL ${price(plan.sl)}`,
-      `TP1 ${price(plan.tp1)} · TP2 ${price(plan.tp2)} · R:R ${plan.rr2.toFixed(2)}`,
+      `Entry ${price(plan.entry, symbol)} · SL ${price(plan.sl, symbol)}`,
+      `TP1 ${price(plan.tp1, symbol)} · TP2 ${price(plan.tp2, symbol)} · R:R ${plan.rr2.toFixed(2)}`,
     );
   }
   lines.push(result.summary);
@@ -91,6 +92,10 @@ function savedCandleTime(entry, symbol) {
 // Fetch enough history for the 500-bar analysis window, then page forward through
 // every closed candle since the saved cursor. This catches signals during delayed Actions runs.
 async function fetchCandlesForCatchup(symbol, lastTime) {
+  if (symbol === 'EURUSD') {
+    const startTime = Number.isFinite(lastTime) ? Math.max(0, lastTime - 499 * BAR_SECONDS) : null;
+    return fetchForexCandles(INTERVAL, Number.isFinite(lastTime) ? 1000 : 500, startTime);
+  }
   if (!Number.isFinite(lastTime)) return fetchBinance(symbol, INTERVAL, 500);
 
   let startMs = Math.max(0, lastTime - 499 * BAR_SECONDS) * 1000;
@@ -151,7 +156,7 @@ async function scanSymbol(symbol, state, topic, dryRun = false) {
     scanned++;
     if (!dryRun) {
       const detail = result.plan
-        ? `score ${result.score}, entry ${price(result.plan.entry)}, SL ${price(result.plan.sl)}, TP2 ${price(result.plan.tp2)}`
+        ? `score ${result.score}, entry ${price(result.plan.entry, symbol)}, SL ${price(result.plan.sl, symbol)}, TP2 ${price(result.plan.tp2, symbol)}`
         : `score ${result.score}`;
       await log(`${symbol} ${INTERVAL}: ${verdict}; свеча ${new Date(candle.time * 1000).toISOString()}; ${detail}`);
       await writeState(state);
@@ -182,7 +187,7 @@ async function main() {
 
   if (process.argv.includes('--test-notification')) {
     await sendPush(topic, 'Trade Analyzer - test',
-      'Канал уведомлений подключён. Монитор будет присылать только новые LONG/SHORT сигналы для BTCUSDT, EURUSDT и PAXGUSDT на 15m.', 'bell');
+      'Канал уведомлений подключён. Монитор будет присылать только новые LONG/SHORT сигналы для BTCUSDT, EURUSD и PAXGUSDT на 15m.', 'bell');
     console.log('Тестовое уведомление отправлено.');
     return;
   }
