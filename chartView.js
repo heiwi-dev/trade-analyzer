@@ -64,19 +64,36 @@ export class ChartView {
     this._rafId = requestAnimationFrame(loop);
   }
 
-  setData(candles, emaFast, emaSlow) {
-    this._symbol = document.getElementById('symbol')?.value?.toUpperCase() || '';
-    const candlesChanged = candles !== this._candles;
-    if (candlesChanged) {
-      this._candles = candles;
-      this._lastCandle = candles[candles.length - 1];
-      this.candles.applyOptions({ priceFormat: priceFormatFor(candles, this._symbol) });
-      this.candles.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
-      this.volume.setData(candles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
-      this.chart.timeScale().fitContent();
-      this.chart.timeScale().scrollToPosition(6, false);
+  setData(candles, emaFast, emaSlow, { preserveViewport = false, displayCandles = candles } = {}) {
+    const symbol = document.getElementById('symbol')?.value?.toUpperCase() || '';
+    const displayChanged = displayCandles !== this._displayCandles;
+    const needsFullData = !this._displayCandles || symbol !== this._symbol
+      || (displayChanged && !preserveViewport);
+    this._symbol = symbol;
+    if (displayChanged) {
+      this.candles.applyOptions({ priceFormat: priceFormatFor(displayCandles, this._symbol) });
+      if (needsFullData) {
+        this.candles.setData(displayCandles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+        this.volume.setData(displayCandles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
+        this.chart.timeScale().fitContent();
+        this.chart.timeScale().scrollToPosition(6, false);
+        this._setActiveRange('all');
+      } else {
+        // Update the last displayed candle in place, then append any newer bars.
+        // This keeps the user's zoom and scroll position while the live bar moves.
+        const previousLastTime = this._displayCandles.at(-1)?.time;
+        let start = displayCandles.findIndex((c) => c.time >= previousLastTime);
+        if (start < 0) start = displayCandles.length;
+        for (let i = start; i < displayCandles.length; i++) {
+          const c = displayCandles[i];
+          this.candles.update({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close });
+          this.volume.update({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' });
+        }
+      }
+      this._displayCandles = displayCandles;
+      this._candles = displayCandles;
+      this._lastCandle = displayCandles.at(-1);
       this._showReadout(this._lastCandle);
-      this._setActiveRange('all');
     }
     const line = (arr) => arr.map((v, i) => (v == null ? null : { time: candles[i].time, value: v })).filter(Boolean);
     this.emaF.setData(line(emaFast));
