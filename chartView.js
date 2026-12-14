@@ -8,9 +8,9 @@ const COLORS = {
 };
 
 // Точность цены по масштабу актива: BTC — 2 знака, EUR/USDT — 4, мелкие монеты — до 8
-function priceFormatFor(candles) {
+function priceFormatFor(candles, symbol = '') {
   const p = candles.length ? candles[candles.length - 1].close : 1;
-  const precision = p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.1 ? 5 : p >= 0.01 ? 6 : 8;
+  const precision = symbol === 'EURUSD' ? 5 : p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.1 ? 5 : p >= 0.01 ? 6 : 8;
   return { type: 'price', precision, minMove: Math.pow(10, -precision) };
 }
 
@@ -65,11 +65,12 @@ export class ChartView {
   }
 
   setData(candles, emaFast, emaSlow) {
+    this._symbol = document.getElementById('symbol')?.value?.toUpperCase() || '';
     const candlesChanged = candles !== this._candles;
     if (candlesChanged) {
       this._candles = candles;
       this._lastCandle = candles[candles.length - 1];
-      this.candles.applyOptions({ priceFormat: priceFormatFor(candles) });
+      this.candles.applyOptions({ priceFormat: priceFormatFor(candles, this._symbol) });
       this.candles.setData(candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
       this.volume.setData(candles.map((c) => ({ time: c.time, value: c.volume || 0, color: c.close >= c.open ? 'rgba(63,182,139,.18)' : 'rgba(229,100,90,.18)' })));
       this.chart.timeScale().fitContent();
@@ -97,7 +98,7 @@ export class ChartView {
   _showReadout(candle) {
     if (!this.readout) return;
     if (!candle) { this.readout.textContent = 'O —   H —   L —   C —'; return; }
-    const digits = priceFormatFor([candle]).precision;
+    const digits = priceFormatFor([candle], this._symbol).precision;
     const fmt = (x) => Number(x).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
     const direction = candle.close >= candle.open ? 'up' : 'down';
     this.readout.innerHTML = `<span>O <b>${fmt(candle.open)}</b></span><span>H <b>${fmt(candle.high)}</b></span><span>L <b>${fmt(candle.low)}</b></span><span>C <b class="${direction}">${fmt(candle.close)}</b></span>`;
