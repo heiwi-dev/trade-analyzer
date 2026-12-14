@@ -1,11 +1,11 @@
 // UI: панель управления, загрузка данных, вывод вердикта. Логика анализа — в analysis.js.
-import { fetchBinance, generateSynthetic, parseCsv, normalizeSymbol, inferTimeframe, POPULAR_SYMBOLS, SCENARIOS, HTF_FACTOR, TF_SECONDS } from './data.js';
+import { fetchBinance, fetchForexCandles, generateSynthetic, parseCsv, normalizeSymbol, inferTimeframe, POPULAR_SYMBOLS, SCENARIOS, HTF_FACTOR, TF_SECONDS } from './data.js';
 import { analyze, DEFAULT_PARAMS, sanitizeParams } from './analysis.js';
 import { ema } from './indicators.js';
 import { ChartView } from './chartView.js';
 
 const $ = (id) => document.getElementById(id);
-const REPORT_SYMBOLS = [['BTCUSDT', 'Bitcoin'], ['EURUSDT', 'Евро'], ['PAXGUSDT', 'Золото (PAXG)']];
+const REPORT_SYMBOLS = [['BTCUSDT', 'Bitcoin'], ['EURUSD', 'EUR/USD'], ['PAXGUSDT', 'Золото (PAXG)']];
 const REPORTS_KEY = 'tradeAnalyzer.dailyReports.v1';
 const REPORT_CURSORS_KEY = 'tradeAnalyzer.dailyReportCursors.v1';
 const REPORT_SCAN_MS = 60_000;
@@ -50,6 +50,7 @@ function readParams() {
 
 function fmt(x) {
   if (x == null) return '—';
+  if ($('symbol')?.value?.toUpperCase() === 'EURUSD') return x.toFixed(5);
   const a = Math.abs(x);
   return a >= 1000 ? x.toFixed(2) : a >= 1 ? x.toFixed(4) : x.toPrecision(5);
 }
@@ -119,7 +120,9 @@ async function scanDailyReports(manual = false) {
   await Promise.all(REPORT_SYMBOLS.map(async ([symbol, label]) => {
     const cursorKey = `${today}|${tf}|${symbol}`;
     try {
-      const candles = await fetchBinance(symbol, tf, 500);
+      const candles = symbol === 'EURUSD'
+        ? await fetchForexCandles(tf, 500)
+        : await fetchBinance(symbol, tf, 500);
       const todays = [];
       candles.forEach((c, i) => {
         const closeTime = c.time + seconds;
@@ -223,13 +226,18 @@ async function loadData() {
       if (norm.error) { markStale(); setStatus(norm.error, true); return; }
       const symbol = norm.symbol;
       const displaySymbol = norm.displaySymbol || symbol;
-      $('symbol').value = displaySymbol; // сохраняем введённый алиас, если источник использует прокси-пару
+      $('symbol').value = displaySymbol;
       syncSymbolList(displaySymbol);
-      const data = await fetchBinance(symbol, $('tf').value, 500);
+      const isForex = norm.market === 'forex';
+      const data = isForex
+        ? await fetchForexCandles($('tf').value, 500)
+        : await fetchBinance(symbol, $('tf').value, 500);
       if (myReq !== reqId) return;
       candles = data;
-      dataSource = 'binance';
-      meta.label = `${displaySymbol}${norm.proxy ? ` · прокси ${symbol}` : ''} · ${$('tf').value} · Binance`;
+      dataSource = isForex ? 'forex' : 'binance';
+      meta.label = isForex
+        ? `${displaySymbol} · Forex · ${$('tf').value} · Biquote`
+        : `${displaySymbol} · ${$('tf').value} · Binance`;
     } else if (source === 'synthetic') {
       const seed = parseInt($('seed').value, 10) || 1;
       candles = generateSynthetic($('scenario').value, seed, 500, $('tf').value);
@@ -244,7 +252,7 @@ async function loadData() {
     const chartTitleParts = meta.label.split(' · ');
     $('chart-symbol').textContent = chartTitleParts.shift() || 'График';
     $('chart-title').textContent = chartTitleParts.join(' · ');
-    setStatus(`Загружено свечей: ${candles.length}${source === 'binance' && $('symbol').value === 'EURUSD' ? ' · EURUSD представлен прокси EURUSDT' : ''}`);
+    setStatus(`Загружено свечей: ${candles.length}${dataSource === 'forex' ? ' · EUR/USD · Forex feed Biquote' : ''}`);
     runAnalysis(); // он же перерисовывает график под актуальные параметры
   } catch (e) {
     if (myReq !== reqId) return;
