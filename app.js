@@ -222,13 +222,14 @@ async function loadData() {
       const norm = normalizeSymbol($('symbol').value);
       if (norm.error) { markStale(); setStatus(norm.error, true); return; }
       const symbol = norm.symbol;
-      $('symbol').value = symbol; // показываем, как тикер понят (регистр, «ETH» → ETHUSDT)
-      syncSymbolList(symbol);
+      const displaySymbol = norm.displaySymbol || symbol;
+      $('symbol').value = displaySymbol; // сохраняем введённый алиас, если источник использует прокси-пару
+      syncSymbolList(displaySymbol);
       const data = await fetchBinance(symbol, $('tf').value, 500);
       if (myReq !== reqId) return;
       candles = data;
       dataSource = 'binance';
-      meta.label = `${symbol} · ${$('tf').value} · Binance`;
+      meta.label = `${displaySymbol}${norm.proxy ? ` · прокси ${symbol}` : ''} · ${$('tf').value} · Binance`;
     } else if (source === 'synthetic') {
       const seed = parseInt($('seed').value, 10) || 1;
       candles = generateSynthetic($('scenario').value, seed, 500, $('tf').value);
@@ -243,7 +244,7 @@ async function loadData() {
     const chartTitleParts = meta.label.split(' · ');
     $('chart-symbol').textContent = chartTitleParts.shift() || 'График';
     $('chart-title').textContent = chartTitleParts.join(' · ');
-    setStatus(`Загружено свечей: ${candles.length}`);
+    setStatus(`Загружено свечей: ${candles.length}${source === 'binance' && $('symbol').value === 'EURUSD' ? ' · EURUSD представлен прокси EURUSDT' : ''}`);
     runAnalysis(); // он же перерисовывает график под актуальные параметры
   } catch (e) {
     if (myReq !== reqId) return;
