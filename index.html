@@ -59,9 +59,30 @@
     <span id="status" class="status"></span>
   </header>
 
-  <main class="layout">
+  <nav class="tabs" aria-label="Разделы">
+    <button type="button" class="tab active" data-view="chart-view" aria-selected="true">График</button>
+    <button type="button" class="tab" data-view="reports-view" aria-selected="false">Отчёты</button>
+  </nav>
+
+  <main class="layout" id="chart-view">
     <section class="chart-wrap">
-      <div class="chart-title" id="chart-title"></div>
+      <div class="chart-toolbar">
+        <div class="chart-symbol">
+          <strong id="chart-symbol">BTCUSDT</strong>
+          <span id="chart-title"></span>
+        </div>
+        <div class="chart-readout" id="chart-readout" aria-live="polite">O — &nbsp; H — &nbsp; L — &nbsp; C —</div>
+        <div class="chart-actions" aria-label="Настройки графика">
+          <div class="range-buttons" aria-label="Период графика">
+            <button type="button" data-range="1d">1Д</button>
+            <button type="button" data-range="1w">1Н</button>
+            <button type="button" data-range="1m">1М</button>
+            <button type="button" data-range="all" class="active">Все</button>
+          </div>
+          <button type="button" id="chart-reset" title="Показать последние свечи">⌖</button>
+          <button type="button" id="chart-fullscreen" title="На весь экран">⛶</button>
+        </div>
+      </div>
       <div id="chart"></div>
       <div class="legend"><i style="background:#e6e6e3"></i>EMA быстрая <i style="background:#6d7078"></i>EMA медленная
         <i style="background:#3fb68b"></i>S / спрос <i style="background:#e5645a"></i>R / предложение</div>
@@ -96,6 +117,31 @@
     </aside>
   </main>
 
+  <section id="reports-view" class="reports-view" hidden>
+    <div class="reports-head">
+      <div>
+        <h1>Дневные сигналы</h1>
+        <p>LONG и SHORT по закрытым свечам. Сканируются BTC, EUR и золото (PAXG) на выбранном таймфрейме.</p>
+        <p class="reports-note">Сбор идёт, пока сайт открыт. При открытии страницы сигналы за сегодня восстанавливаются по доступным свечам Binance. Используются стандартные параметры анализатора.</p>
+      </div>
+      <div class="reports-actions">
+        <label>День <input type="date" id="report-date"></label>
+        <button type="button" id="report-scan" class="primary">Сканировать сейчас</button>
+        <button type="button" id="report-export">Экспорт CSV</button>
+      </div>
+    </div>
+    <div id="report-status" class="report-status">Подготовка сканирования…</div>
+    <div id="report-summary" class="report-summary"></div>
+    <div class="report-table-wrap">
+      <table class="report-table">
+        <thead><tr><th>Время</th><th>Инструмент</th><th>ТФ</th><th>Сигнал</th><th>Оценка</th><th>Entry</th><th>SL</th><th>TP1</th><th>TP2</th><th>R:R</th></tr></thead>
+        <tbody id="report-rows"></tbody>
+      </table>
+      <p id="report-empty" class="report-empty" hidden>За этот день сигналов LONG или SHORT не найдено.</p>
+    </div>
+  </section>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>
+
