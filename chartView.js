@@ -14,12 +14,32 @@ function priceFormatFor(candles, symbol = '') {
   return { type: 'price', precision, minMove: Math.pow(10, -precision) };
 }
 
+
+function localChartDate(time) {
+  if (typeof time === 'number') return new Date(time * 1000);
+  return new Date(time.year, time.month - 1, time.day);
+}
+
+function formatLocalTick(time) {
+  const date = localChartDate(time);
+  if (date.getHours() === 0 && date.getMinutes() === 0) {
+    return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  }
+  return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
 export class ChartView {
   constructor(el) {
     this.el = el;
     this.readout = document.getElementById('chart-readout');
     this.chart = LightweightCharts.createChart(el, {
       autoSize: true,
+      localization: {
+        locale: 'ru-RU',
+        timeFormatter: (time) => localChartDate(time).toLocaleString('ru-RU', {
+          day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit',
+        }),
+      },
       layout: { background: { type: 'solid', color: '#0c0d10' }, textColor: '#8b909a', fontFamily: '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif', fontSize: 11 },
       grid: { vertLines: { color: '#17191f' }, horzLines: { color: '#17191f' } },
       crosshair: {
@@ -28,7 +48,7 @@ export class ChartView {
         horzLine: { color: '#687080', labelBackgroundColor: '#343943', width: 1, style: 3 },
       },
       rightPriceScale: { borderColor: '#24272e', minimumWidth: 76, scaleMargins: { top: 0.08, bottom: 0.18 } },
-      timeScale: { borderColor: '#24272e', timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 8, minBarSpacing: 2 },
+      timeScale: { borderColor: '#24272e', timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 8, minBarSpacing: 2, tickMarkFormatter: formatLocalTick },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
       handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
     });
