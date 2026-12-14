@@ -12,7 +12,7 @@ export const POPULAR_SYMBOLS = [
   ['BTCUSDT', 'Bitcoin'], ['ETHUSDT', 'Ethereum'], ['SOLUSDT', 'Solana'], ['BNBUSDT', 'BNB'],
   ['XRPUSDT', 'XRP'], ['DOGEUSDT', 'Dogecoin'], ['ADAUSDT', 'Cardano'], ['LINKUSDT', 'Chainlink'],
   ['AVAXUSDT', 'Avalanche'], ['TRXUSDT', 'TRON'], ['DOTUSDT', 'Polkadot'], ['LTCUSDT', 'Litecoin'],
-  ['EURUSD', 'EUR/USD · прокси EURUSDT'], ['EURUSDT', 'Евро / USDT'], ['PAXGUSDT', 'Золото (PAXG) / USDT'],
+  ['EURUSD', 'Euro / U.S. Dollar · Forex'], ['EURUSDT', 'Евро / USDT'], ['PAXGUSDT', 'Золото (PAXG) / USDT'],
 ];
 
 // Ошибка «такого инструмента нет у источника» — отдельный класс, чтобы не путать с сетевыми сбоями
@@ -24,7 +24,7 @@ const QUOTES = ['USDT', 'USDC', 'FDUSD', 'BUSD', 'BTC', 'ETH', 'BNB', 'EUR', 'TR
 const ASSETS_WITH_QUOTE_SUFFIX = new Set(['STETH', 'RENBTC']);
 // Валюты и металлы: пары из них — это форекс/металлы, на Binance spot их нет
 const FX_CODES = new Set(['EUR', 'USD', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'CNH', 'CNY', 'SEK', 'NOK', 'MXN', 'PLN', 'TRY', 'RUB', 'UAH', 'KZT', 'INR', 'BRL', 'ZAR', 'SGD', 'HKD', 'XAU', 'XAG', 'XPT', 'XPD']);
-const BINANCE_ANALOGUES = { EURUSD: 'EURUSDT', XAUUSD: 'PAXGUSDT' };
+const BINANCE_ANALOGUES = { XAUUSD: 'PAXGUSDT' };
 
 // Приводит ввод к формату Binance: «eth», «ETH/USDT», «binance:sol-usdt» → ETHUSDT / SOLUSDT.
 // Возвращает {symbol} или {error, unsupported?, alt?}.
@@ -32,8 +32,8 @@ export function normalizeSymbol(raw) {
   const input = String(raw ?? '').split(':').pop();
   const s = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!s) return { error: 'Введите тикер, например BTCUSDT, ETH или SOL/USDT.' };
-  // Binance не торгует spot EURUSD. Показываем знакомый тикер, но явно указываем прокси EURUSDT.
-  if (s === 'EURUSD') return { symbol: 'EURUSDT', displaySymbol: 'EURUSD', proxy: true };
+  // EURUSD — реальная валютная пара, загружается с отдельного Forex feed, не через Binance.
+  if (s === 'EURUSD') return { symbol: 'EURUSD', market: 'forex' };
   if (s.length === 6 && FX_CODES.has(s.slice(0, 3)) && FX_CODES.has(s.slice(3))) {
     const alt = BINANCE_ANALOGUES[s];
     return {
@@ -47,6 +47,39 @@ export function normalizeSymbol(raw) {
   const hasQuote = /[/-]/.test(input) || (!ASSETS_WITH_QUOTE_SUFFIX.has(s)
     && QUOTES.some((q) => s.length > q.length + 1 && s.endsWith(q)));
   return { symbol: hasQuote ? s : s + 'USDT' };
+}
+
+// Реальные EUR/USD OHLC свечи из Forex feed. API отвечает свечами newest-first;
+// открытые бары исключаются, затем данные приводятся к общему формату по возрастанию времени.
+export async function fetchForexCandles(interval, limit = 500, startTime = null) {
+  const query = new URLSearchParams({ interval, limit: String(Math.min(1000, Math.max(1, Math.floor(limit)))) });
+  if (Number.isFinite(startTime)) query.set('from', new Date(startTime * 1000).toISOString());
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const response = await fetch(`https://biquote.io/api/EURUSD/ohlc?${query}`, { signal: ctrl.signal });
+    if (!response.ok) throw new Error(`Forex API HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload?.symbol !== 'EURUSD' || !Array.isArray(payload.bars)) throw new Error('Forex API вернул неожиданный ответ');
+    const out = payload.bars
+      .filter((bar) => !bar.isOpen)
+      .map((bar) => ({
+        time: Math.floor(Date.parse(bar.openTime) / 1000),
+        open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
+        volume: Number(bar.tickVolume ?? bar.volume ?? 0),
+      }))
+      .filter((bar) => [bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite)
+        && bar.time > 0 && bar.open > 0 && bar.close > 0 && bar.low > 0 && bar.high >= bar.low
+        && bar.high >= Math.max(bar.open, bar.close) && bar.low <= Math.min(bar.open, bar.close) && bar.volume >= 0)
+      .sort((a, b) => a.time - b.time);
+    if (!out.length) throw new Error('Forex API не вернул закрытых свечей EURUSD');
+    return out;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('Истекло время ожидания Forex API');
+    throw new Error(`Не удалось загрузить EURUSD: ${error.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchBinance(symbol, interval, limit = 500, startTime = null, endTime = null) {
